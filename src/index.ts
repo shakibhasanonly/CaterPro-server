@@ -1,32 +1,44 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
-import { MongoClient } from 'mongodb';
+import { toNodeHandler } from 'better-auth/node';
+
+import { connectDatabase, database } from './config/database.js';
+import { auth } from './config/auth.js';
+
+import packageRoutes, { setPackageDatabase } from './routes/packageRoutes.js';
+
+import { verifyToken, authorizeRoles } from './middleware/authMiddleware.js';
 
 dotenv.config();
 
 const app = express();
 
-app.use(cors());
-app.use(express.json());
-
-const PORT = process.env.PORT || 5000;
-const MONGODB_URI = process.env.MONGODB_URI;
-
-if (!MONGODB_URI) {
-  throw new Error('MONGODB_URI is missing from .env file');
-}
-
-const client = new MongoClient(MONGODB_URI);
+const PORT = Number(process.env.PORT) || 5000;
 
 async function startServer() {
   try {
-    await client.connect();
+    // Connect MongoDB
+    await connectDatabase();
 
-    console.log('MongoDB Connected Successfully!');
+    // Configure CORS
+    app.use(
+      cors({
+        origin: process.env.CLIENT_URL || 'http://localhost:3000',
+        credentials: true,
+      }),
+    );
 
-    const database = client.db('caterpro');
+    // BetterAuth handler MUST be before express.json()
+    app.all('/api/auth/{*any}', toNodeHandler(auth));
 
+    // Body parser for other API routes
+    app.use(express.json());
+
+    // Initialize Package Database
+    setPackageDatabase(database);
+
+    // Health Check
     app.get('/', (_req, res) => {
       res.status(200).json({
         success: true,
@@ -35,11 +47,51 @@ async function startServer() {
       });
     });
 
+    // Protected Test API
+    app.get('/api/protected', verifyToken, (req, res) => {
+      res.status(200).json({
+        success: true,
+        message: 'JWT authentication successful!',
+        user: req.authUser,
+      });
+    });
+
+    // Manager/Admin Test API
+    app.get(
+      '/api/manager-test',
+      verifyToken,
+      authorizeRoles('manager', 'admin'),
+      (req, res) => {
+        res.status(200).json({
+          success: true,
+          message: 'Role authorization successful!',
+          user: req.authUser,
+        });
+      },
+    );
+
+    // Package API
+    app.use('/api/packages', packageRoutes);
+
+    // 404 Handler
+    app.use((_req, res) => {
+      res.status(404).json({
+        success: false,
+        message: 'API route not found',
+      });
+    });
+
     app.listen(PORT, () => {
       console.log(`CaterPro Server running on port ${PORT}`);
+      console.log(`Auth API: http://localhost:${PORT}/api/auth/ok`);
+      console.log(`Package API: http://localhost:${PORT}/api/packages`);
+      console.log(`Protected API: http://localhost:${PORT}/api/protected`);
+      console.log(
+        `Manager Test API: http://localhost:${PORT}/api/manager-test`,
+      );
     });
   } catch (error) {
-    console.error('MongoDB Connection Failed:', error);
+    console.error('Server startup failed:', error);
     process.exit(1);
   }
 }
