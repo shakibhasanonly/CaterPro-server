@@ -62,7 +62,7 @@ export async function verifyToken(
       return;
     }
 
-    // Always get the latest role from MongoDB
+    // Always get the latest user information from MongoDB
     const user = await database.collection('user').findOne({
       email: payload.email,
     });
@@ -71,6 +71,15 @@ export async function verifyToken(
       res.status(401).json({
         success: false,
         message: 'User not found',
+      });
+      return;
+    }
+
+    // Block deactivated managers, including existing sessions
+    if (user.role === 'manager' && user.isActive === false) {
+      res.status(403).json({
+        success: false,
+        message: 'Your manager account has been deactivated',
       });
       return;
     }

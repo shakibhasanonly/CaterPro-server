@@ -60,6 +60,7 @@ router.get('/users', adminAccess, async (req: Request, res: Response) => {
           email: 1,
           image: 1,
           role: 1,
+          isActive: 1,
           createdAt: 1,
           updatedAt: 1,
         },
@@ -186,6 +187,97 @@ router.patch(
       res.status(500).json({
         success: false,
         message: 'Failed to update user role',
+      });
+    }
+  },
+);
+
+// PATCH: Activate or Deactivate a Manager
+router.patch(
+  '/users/:id/status',
+  adminAccess,
+  async (req: Request, res: Response) => {
+    try {
+      const idParam = req.params.id;
+      const userId = typeof idParam === 'string' ? idParam : idParam?.[0];
+
+      const { isActive } = req.body;
+
+      if (!userId) {
+        res.status(400).json({
+          success: false,
+          message: 'User ID is required',
+        });
+        return;
+      }
+
+      if (typeof isActive !== 'boolean') {
+        res.status(400).json({
+          success: false,
+          message: 'isActive must be true or false',
+        });
+        return;
+      }
+
+      const usersCollection = adminDatabase.collection('user');
+
+      let targetUser = null;
+
+      if (ObjectId.isValid(userId)) {
+        targetUser = await usersCollection.findOne({
+          _id: ObjectId.createFromHexString(userId),
+        });
+      }
+
+      if (!targetUser) {
+        targetUser = await usersCollection.findOne({
+          id: userId,
+        });
+      }
+
+      if (!targetUser) {
+        res.status(404).json({
+          success: false,
+          message: 'User not found',
+        });
+        return;
+      }
+
+      if (targetUser.role !== 'manager') {
+        res.status(400).json({
+          success: false,
+          message: 'Only manager accounts can be activated or deactivated',
+        });
+        return;
+      }
+
+      const userFilter = targetUser._id
+        ? { _id: targetUser._id }
+        : { id: userId };
+
+      await usersCollection.updateOne(userFilter, {
+        $set: {
+          isActive,
+          updatedAt: new Date(),
+        },
+      });
+
+      res.status(200).json({
+        success: true,
+        message: isActive
+          ? 'Manager account activated successfully'
+          : 'Manager account deactivated successfully',
+        data: {
+          userId,
+          isActive,
+        },
+      });
+    } catch (error) {
+      console.error('Admin manager status update error:', error);
+
+      res.status(500).json({
+        success: false,
+        message: 'Failed to update manager status',
       });
     }
   },
