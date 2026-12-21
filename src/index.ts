@@ -8,6 +8,8 @@ import { auth } from './config/auth.js';
 
 import packageRoutes, { setPackageDatabase } from './routes/packageRoutes.js';
 
+import managerRoutes, { setManagerDatabase } from './routes/managerRoutes.js';
+
 import { verifyToken, authorizeRoles } from './middleware/authMiddleware.js';
 
 dotenv.config();
@@ -32,11 +34,12 @@ async function startServer() {
     // BetterAuth handler MUST be before express.json()
     app.all('/api/auth/{*any}', toNodeHandler(auth));
 
-    // Body parser for other API routes
+    // Body parser
     app.use(express.json());
 
-    // Initialize Package Database
+    // Initialize databases
     setPackageDatabase(database);
+    setManagerDatabase(database);
 
     // Health Check
     app.get('/', (_req, res) => {
@@ -70,8 +73,11 @@ async function startServer() {
       },
     );
 
-    // Package API
+    // Public Package API
     app.use('/api/packages', packageRoutes);
+
+    // Manager Package CRUD API
+    app.use('/api/manager/packages', managerRoutes);
 
     // 404 Handler
     app.use((_req, res) => {
@@ -85,10 +91,10 @@ async function startServer() {
       console.log(`CaterPro Server running on port ${PORT}`);
       console.log(`Auth API: http://localhost:${PORT}/api/auth/ok`);
       console.log(`Package API: http://localhost:${PORT}/api/packages`);
-      console.log(`Protected API: http://localhost:${PORT}/api/protected`);
       console.log(
-        `Manager Test API: http://localhost:${PORT}/api/manager-test`,
+        `Manager Package API: http://localhost:${PORT}/api/manager/packages`,
       );
+      console.log(`Protected API: http://localhost:${PORT}/api/protected`);
     });
   } catch (error) {
     console.error('Server startup failed:', error);
