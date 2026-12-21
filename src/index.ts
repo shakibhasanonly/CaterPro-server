@@ -10,6 +10,8 @@ import packageRoutes, { setPackageDatabase } from './routes/packageRoutes.js';
 
 import managerRoutes, { setManagerDatabase } from './routes/managerRoutes.js';
 
+import adminRoutes, { setAdminDatabase } from './routes/adminRoutes.js';
+
 import { verifyToken, authorizeRoles } from './middleware/authMiddleware.js';
 
 dotenv.config();
@@ -40,6 +42,7 @@ async function startServer() {
     // Initialize databases
     setPackageDatabase(database);
     setManagerDatabase(database);
+    setAdminDatabase(database);
 
     // Health Check
     app.get('/', (_req, res) => {
@@ -79,6 +82,9 @@ async function startServer() {
     // Manager Package CRUD API
     app.use('/api/manager/packages', managerRoutes);
 
+    // Admin User Management API
+    app.use('/api/admin', adminRoutes);
+
     // 404 Handler
     app.use((_req, res) => {
       res.status(404).json({
@@ -94,6 +100,7 @@ async function startServer() {
       console.log(
         `Manager Package API: http://localhost:${PORT}/api/manager/packages`,
       );
+      console.log(`Admin API: http://localhost:${PORT}/api/admin/users`);
       console.log(`Protected API: http://localhost:${PORT}/api/protected`);
     });
   } catch (error) {
