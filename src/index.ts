@@ -14,6 +14,8 @@ import bookingRoutes, { setBookingDatabase } from './routes/bookingRoutes.js';
 
 import adminRoutes, { setAdminDatabase } from './routes/adminRoutes.js';
 
+import paymentRoutes, { setPaymentDatabase } from './routes/paymentRoutes.js';
+
 import { verifyToken, authorizeRoles } from './middleware/authMiddleware.js';
 
 dotenv.config();
@@ -46,6 +48,7 @@ async function startServer() {
     setManagerDatabase(database);
     setBookingDatabase(database);
     setAdminDatabase(database);
+    setPaymentDatabase(database);
 
     // Health Check
     app.get('/', (_req, res) => {
@@ -91,6 +94,9 @@ async function startServer() {
     // Admin User Management API
     app.use('/api/admin', adminRoutes);
 
+    // Customer Payment API
+    app.use('/api/payments', paymentRoutes);
+
     // 404 Handler
     app.use((_req, res) => {
       res.status(404).json({
@@ -109,8 +115,8 @@ async function startServer() {
       );
 
       console.log(`Booking API: http://localhost:${PORT}/api/bookings`);
-
       console.log(`Admin API: http://localhost:${PORT}/api/admin/users`);
+      console.log(`Payment API: http://localhost:${PORT}/api/payments`);
       console.log(`Protected API: http://localhost:${PORT}/api/protected`);
     });
   } catch (error) {
