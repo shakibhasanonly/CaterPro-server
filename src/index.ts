@@ -10,6 +10,8 @@ import packageRoutes, { setPackageDatabase } from './routes/packageRoutes.js';
 
 import managerRoutes, { setManagerDatabase } from './routes/managerRoutes.js';
 
+import bookingRoutes, { setBookingDatabase } from './routes/bookingRoutes.js';
+
 import adminRoutes, { setAdminDatabase } from './routes/adminRoutes.js';
 
 import { verifyToken, authorizeRoles } from './middleware/authMiddleware.js';
@@ -42,6 +44,7 @@ async function startServer() {
     // Initialize databases
     setPackageDatabase(database);
     setManagerDatabase(database);
+    setBookingDatabase(database);
     setAdminDatabase(database);
 
     // Health Check
@@ -82,6 +85,9 @@ async function startServer() {
     // Manager Package CRUD API
     app.use('/api/manager/packages', managerRoutes);
 
+    // Customer, Manager and Admin Booking API
+    app.use('/api/bookings', bookingRoutes);
+
     // Admin User Management API
     app.use('/api/admin', adminRoutes);
 
@@ -97,9 +103,13 @@ async function startServer() {
       console.log(`CaterPro Server running on port ${PORT}`);
       console.log(`Auth API: http://localhost:${PORT}/api/auth/ok`);
       console.log(`Package API: http://localhost:${PORT}/api/packages`);
+
       console.log(
         `Manager Package API: http://localhost:${PORT}/api/manager/packages`,
       );
+
+      console.log(`Booking API: http://localhost:${PORT}/api/bookings`);
+
       console.log(`Admin API: http://localhost:${PORT}/api/admin/users`);
       console.log(`Protected API: http://localhost:${PORT}/api/protected`);
     });

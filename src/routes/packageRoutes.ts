@@ -117,6 +117,7 @@ router.get('/:id', async (req: Request, res: Response) => {
 
     const packageData = await getPackagesCollection().findOne({
       _id: ObjectId.createFromHexString(id),
+      isActive: { $ne: false },
     });
 
     if (!packageData) {
