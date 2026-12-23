@@ -56,6 +56,7 @@ router.get('/users', adminAccess, async (req: Request, res: Response) => {
     const users = await usersCollection
       .find(filter, {
         projection: {
+          id: 1,
           name: 1,
           email: 1,
           image: 1,
