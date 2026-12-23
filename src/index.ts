@@ -14,7 +14,10 @@ import bookingRoutes, { setBookingDatabase } from './routes/bookingRoutes.js';
 
 import adminRoutes, { setAdminDatabase } from './routes/adminRoutes.js';
 
-import paymentRoutes, { setPaymentDatabase } from './routes/paymentRoutes.js';
+import paymentRoutes, {
+  setPaymentDatabase,
+  stripeWebhookHandler,
+} from './routes/paymentRoutes.js';
 
 import categoryRoutes, {
   setCategoryDatabase,
@@ -25,15 +28,12 @@ import { verifyToken, authorizeRoles } from './middleware/authMiddleware.js';
 dotenv.config();
 
 const app = express();
-
 const PORT = Number(process.env.PORT) || 5000;
 
 async function startServer() {
   try {
-    // Connect MongoDB
     await connectDatabase();
 
-    // Configure CORS
     app.use(
       cors({
         origin: process.env.CLIENT_URL || 'http://localhost:3000',
@@ -44,7 +44,14 @@ async function startServer() {
     // BetterAuth handler MUST be before express.json()
     app.all('/api/auth/{*any}', toNodeHandler(auth));
 
-    // Body parser
+    // Stripe Webhook MUST be before express.json()
+    app.post(
+      '/api/payments/webhook',
+      express.raw({ type: 'application/json' }),
+      stripeWebhookHandler,
+    );
+
+    // Body parser for normal JSON APIs
     app.use(express.json());
 
     // Initialize databases
@@ -64,7 +71,7 @@ async function startServer() {
       });
     });
 
-    // Protected Test API
+    // JWT Protected Route
     app.get('/api/protected', verifyToken, (req, res) => {
       res.status(200).json({
         success: true,
@@ -73,7 +80,7 @@ async function startServer() {
       });
     });
 
-    // Manager/Admin Test API
+    // Manager/Admin Test Route
     app.get(
       '/api/manager-test',
       verifyToken,
@@ -87,22 +94,12 @@ async function startServer() {
       },
     );
 
-    // Public Package API
+    // API Routes
     app.use('/api/packages', packageRoutes);
-
-    // Manager Package CRUD API
     app.use('/api/manager/packages', managerRoutes);
-
-    // Customer, Manager and Admin Booking API
     app.use('/api/bookings', bookingRoutes);
-
-    // Admin User Management API
     app.use('/api/admin', adminRoutes);
-
-    // Admin Category Management API
     app.use('/api/admin/categories', categoryRoutes);
-
-    // Customer Payment API
     app.use('/api/payments', paymentRoutes);
 
     // 404 Handler
@@ -117,19 +114,18 @@ async function startServer() {
       console.log(`CaterPro Server running on port ${PORT}`);
       console.log(`Auth API: http://localhost:${PORT}/api/auth/ok`);
       console.log(`Package API: http://localhost:${PORT}/api/packages`);
-
       console.log(
         `Manager Package API: http://localhost:${PORT}/api/manager/packages`,
       );
-
       console.log(`Booking API: http://localhost:${PORT}/api/bookings`);
       console.log(`Admin API: http://localhost:${PORT}/api/admin/users`);
-
       console.log(
         `Admin Category API: http://localhost:${PORT}/api/admin/categories`,
       );
-
       console.log(`Payment API: http://localhost:${PORT}/api/payments`);
+      console.log(
+        `Stripe Webhook: http://localhost:${PORT}/api/payments/webhook`,
+      );
       console.log(`Protected API: http://localhost:${PORT}/api/protected`);
     });
   } catch (error) {

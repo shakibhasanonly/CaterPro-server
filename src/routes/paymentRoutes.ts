@@ -8,7 +8,26 @@ const paymentRoutes = Router();
 let database: Db;
 let stripe: Stripe;
 
-// Initialize database and Stripe after dotenv is loaded.
+type TransactionStatus = 'pending' | 'paid' | 'failed' | 'refunded';
+
+interface TransactionData {
+  bookingId: string;
+  paymentIntentId: string;
+  transactionId: string | null;
+  customerId: string;
+  customerName: string;
+  customerEmail: string;
+  managerId: string;
+  packageName: string;
+  amount: number;
+  currency: 'bdt';
+  method: 'stripe';
+  status: TransactionStatus;
+  paidAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export function setPaymentDatabase(db: Db) {
   database = db;
 
@@ -22,6 +41,271 @@ export function setPaymentDatabase(db: Db) {
 }
 
 const customerAccess = [verifyToken, authorizeRoles('customer')];
+
+// Save one transaction per Stripe PaymentIntent.
+async function saveTransaction(
+  booking: Record<string, any>,
+  paymentIntent: Stripe.PaymentIntent,
+  status: TransactionStatus,
+) {
+  const now = new Date();
+
+  const transaction: Partial<TransactionData> = {
+    bookingId: String(booking._id),
+    paymentIntentId: paymentIntent.id,
+    transactionId:
+      status === 'paid' || status === 'refunded' ? paymentIntent.id : null,
+    customerId: String(booking.customerId),
+    customerName: String(booking.customerName ?? ''),
+    customerEmail: String(booking.customerEmail ?? ''),
+    managerId: String(booking.managerId ?? ''),
+    packageName: String(booking.packageName ?? ''),
+    amount: Number(booking.totalAmount),
+    currency: 'bdt',
+    method: 'stripe',
+    status,
+    paidAt:
+      status === 'paid' || status === 'refunded'
+        ? (booking.paidAt ?? now)
+        : null,
+    updatedAt: now,
+  };
+
+  await database.collection('transactions').updateOne(
+    { paymentIntentId: paymentIntent.id },
+    {
+      $set: transaction,
+      $setOnInsert: {
+        createdAt: now,
+      },
+    },
+    { upsert: true },
+  );
+}
+
+// Validate a PaymentIntent against its booking.
+function validatePaymentIntent(
+  paymentIntent: Stripe.PaymentIntent,
+  booking: Record<string, any>,
+) {
+  const expectedAmount = Math.round(Number(booking.totalAmount) * 100);
+
+  return (
+    paymentIntent.amount === expectedAmount &&
+    paymentIntent.currency === 'bdt' &&
+    paymentIntent.metadata.bookingId === String(booking._id) &&
+    paymentIntent.metadata.customerId === String(booking.customerId) &&
+    paymentIntent.metadata.project === 'CaterPro'
+  );
+}
+
+// STRIPE WEBHOOK HANDLER
+// This handler must receive the raw request body from index.ts.
+export async function stripeWebhookHandler(req: Request, res: Response) {
+  const signature = req.headers['stripe-signature'];
+  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+
+  if (!webhookSecret) {
+    res.status(500).json({
+      success: false,
+      message: 'Stripe webhook secret is not configured',
+    });
+    return;
+  }
+
+  if (typeof signature !== 'string' || !Buffer.isBuffer(req.body)) {
+    res.status(400).json({
+      success: false,
+      message: 'Invalid Stripe webhook request',
+    });
+    return;
+  }
+
+  let event: Stripe.Event;
+
+  try {
+    event = stripe.webhooks.constructEvent(req.body, signature, webhookSecret);
+  } catch (error) {
+    console.error('Stripe webhook signature error:', error);
+
+    res.status(400).json({
+      success: false,
+      message: 'Invalid webhook signature',
+    });
+    return;
+  }
+
+  try {
+    // PAYMENT SUCCEEDED
+    if (event.type === 'payment_intent.succeeded') {
+      const paymentIntent = event.data.object as Stripe.PaymentIntent;
+
+      const booking = await database.collection('bookings').findOne({
+        _id: new ObjectId(paymentIntent.metadata.bookingId),
+        customerId: paymentIntent.metadata.customerId,
+        paymentIntentId: paymentIntent.id,
+      });
+
+      if (!booking || !validatePaymentIntent(paymentIntent, booking)) {
+        res.status(400).json({
+          success: false,
+          message: 'Payment does not match a valid booking',
+        });
+        return;
+      }
+
+      if (
+        booking.bookingStatus !== 'confirmed' ||
+        booking.eventStatus !== 'completed'
+      ) {
+        res.status(400).json({
+          success: false,
+          message: 'Booking is not eligible for payment',
+        });
+        return;
+      }
+
+      const now = new Date();
+
+      await database.collection('bookings').updateOne(
+        {
+          _id: booking._id,
+          customerId: booking.customerId,
+          paymentIntentId: paymentIntent.id,
+          bookingStatus: 'confirmed',
+          eventStatus: 'completed',
+          paymentStatus: { $ne: 'refunded' },
+        },
+        {
+          $set: {
+            paymentStatus: 'paid',
+            transactionId: paymentIntent.id,
+            paidAt: booking.paidAt ?? now,
+            updatedAt: now,
+          },
+        },
+      );
+
+      const latestBooking = await database.collection('bookings').findOne({
+        _id: booking._id,
+      });
+
+      if (latestBooking) {
+        await saveTransaction(latestBooking, paymentIntent, 'paid');
+      }
+    }
+
+    // PAYMENT FAILED
+    if (event.type === 'payment_intent.payment_failed') {
+      const paymentIntent = event.data.object as Stripe.PaymentIntent;
+
+      const booking = await database.collection('bookings').findOne({
+        _id: new ObjectId(paymentIntent.metadata.bookingId),
+        customerId: paymentIntent.metadata.customerId,
+        paymentIntentId: paymentIntent.id,
+      });
+
+      if (booking && validatePaymentIntent(paymentIntent, booking)) {
+        await database.collection('bookings').updateOne(
+          {
+            _id: booking._id,
+            paymentIntentId: paymentIntent.id,
+            paymentStatus: 'pending',
+          },
+          {
+            $set: {
+              paymentStatus: 'failed',
+              updatedAt: new Date(),
+            },
+          },
+        );
+
+        await saveTransaction(booking, paymentIntent, 'failed');
+      }
+    }
+
+    // PAYMENT CANCELED
+    if (event.type === 'payment_intent.canceled') {
+      const paymentIntent = event.data.object as Stripe.PaymentIntent;
+
+      const booking = await database.collection('bookings').findOne({
+        _id: new ObjectId(paymentIntent.metadata.bookingId),
+        customerId: paymentIntent.metadata.customerId,
+        paymentIntentId: paymentIntent.id,
+      });
+
+      if (booking && validatePaymentIntent(paymentIntent, booking)) {
+        await database.collection('bookings').updateOne(
+          {
+            _id: booking._id,
+            paymentIntentId: paymentIntent.id,
+            paymentStatus: 'pending',
+          },
+          {
+            $set: {
+              paymentStatus: 'failed',
+              updatedAt: new Date(),
+            },
+          },
+        );
+
+        await saveTransaction(booking, paymentIntent, 'failed');
+      }
+    }
+
+    // FULL REFUND
+    if (event.type === 'charge.refunded') {
+      const charge = event.data.object as Stripe.Charge;
+
+      if (charge.refunded && typeof charge.payment_intent === 'string') {
+        const paymentIntent = await stripe.paymentIntents.retrieve(
+          charge.payment_intent,
+        );
+
+        const booking = await database.collection('bookings').findOne({
+          _id: new ObjectId(paymentIntent.metadata.bookingId),
+          customerId: paymentIntent.metadata.customerId,
+          paymentIntentId: paymentIntent.id,
+        });
+
+        if (booking && validatePaymentIntent(paymentIntent, booking)) {
+          await database.collection('bookings').updateOne(
+            {
+              _id: booking._id,
+              paymentIntentId: paymentIntent.id,
+              paymentStatus: 'paid',
+            },
+            {
+              $set: {
+                paymentStatus: 'refunded',
+                updatedAt: new Date(),
+              },
+            },
+          );
+
+          const latestBooking = await database
+            .collection('bookings')
+            .findOne({ _id: booking._id });
+
+          if (latestBooking) {
+            await saveTransaction(latestBooking, paymentIntent, 'refunded');
+          }
+        }
+      }
+    }
+
+    res.status(200).json({
+      received: true,
+    });
+  } catch (error) {
+    console.error('Stripe webhook processing error:', error);
+
+    res.status(500).json({
+      success: false,
+      message: 'Webhook processing failed',
+    });
+  }
+}
 
 // CREATE PAYMENT INTENT
 paymentRoutes.post(
@@ -81,29 +365,48 @@ paymentRoutes.post(
         return;
       }
 
-      // Reuse an existing active PaymentIntent.
       if (booking.paymentIntentId) {
         const existingIntent = await stripe.paymentIntents.retrieve(
           booking.paymentIntentId,
         );
 
+        if (!validatePaymentIntent(existingIntent, booking)) {
+          res.status(400).json({
+            success: false,
+            message: 'Existing payment information is invalid',
+          });
+          return;
+        }
+
         if (existingIntent.status === 'succeeded') {
+          const now = new Date();
+
           await database.collection('bookings').updateOne(
             {
               _id: booking._id,
               customerId: req.authUser!.id,
               paymentIntentId: existingIntent.id,
+              bookingStatus: 'confirmed',
+              eventStatus: 'completed',
               paymentStatus: { $ne: 'paid' },
             },
             {
               $set: {
                 paymentStatus: 'paid',
                 transactionId: existingIntent.id,
-                paidAt: new Date(),
-                updatedAt: new Date(),
+                paidAt: now,
+                updatedAt: now,
               },
             },
           );
+
+          const latestBooking = await database.collection('bookings').findOne({
+            _id: booking._id,
+          });
+
+          if (latestBooking) {
+            await saveTransaction(latestBooking, existingIntent, 'paid');
+          }
 
           res.status(200).json({
             success: true,
@@ -120,6 +423,8 @@ paymentRoutes.post(
           existingIntent.status !== 'canceled' &&
           existingIntent.status !== 'succeeded'
         ) {
+          await saveTransaction(booking, existingIntent, 'pending');
+
           res.status(200).json({
             success: true,
             message: 'Payment session retrieved',
@@ -154,7 +459,7 @@ paymentRoutes.post(
           customerId: req.authUser!.id,
           bookingStatus: 'confirmed',
           eventStatus: 'completed',
-          paymentStatus: 'unpaid',
+          paymentStatus: { $in: ['unpaid', 'failed'] },
         },
         {
           $set: {
@@ -173,6 +478,14 @@ paymentRoutes.post(
           message: 'Booking payment status changed. Please refresh.',
         });
         return;
+      }
+
+      const latestBooking = await database.collection('bookings').findOne({
+        _id: booking._id,
+      });
+
+      if (latestBooking) {
+        await saveTransaction(latestBooking, paymentIntent, 'pending');
       }
 
       res.status(201).json({
@@ -253,15 +566,9 @@ paymentRoutes.post(
       const paymentIntent =
         await stripe.paymentIntents.retrieve(paymentIntentId);
 
-      const expectedAmount = Math.round(Number(booking.totalAmount) * 100);
-
       const validPayment =
         paymentIntent.status === 'succeeded' &&
-        paymentIntent.amount === expectedAmount &&
-        paymentIntent.currency === 'bdt' &&
-        paymentIntent.metadata.bookingId === bookingId &&
-        paymentIntent.metadata.customerId === req.authUser!.id &&
-        paymentIntent.metadata.project === 'CaterPro';
+        validatePaymentIntent(paymentIntent, booking);
 
       if (!validPayment) {
         res.status(400).json({
@@ -271,7 +578,20 @@ paymentRoutes.post(
         return;
       }
 
-      const result = await database.collection('bookings').updateOne(
+      if (
+        booking.bookingStatus !== 'confirmed' ||
+        booking.eventStatus !== 'completed'
+      ) {
+        res.status(400).json({
+          success: false,
+          message: 'Booking is not eligible for payment',
+        });
+        return;
+      }
+
+      const now = new Date();
+
+      await database.collection('bookings').updateOne(
         {
           _id: new ObjectId(bookingId),
           customerId: req.authUser!.id,
@@ -284,25 +604,18 @@ paymentRoutes.post(
           $set: {
             paymentStatus: 'paid',
             transactionId: paymentIntent.id,
-            paidAt: new Date(),
-            updatedAt: new Date(),
+            paidAt: now,
+            updatedAt: now,
           },
         },
       );
 
-      if (result.modifiedCount === 0) {
-        const latestBooking = await database.collection('bookings').findOne({
-          _id: new ObjectId(bookingId),
-          customerId: req.authUser!.id,
-        });
+      const latestBooking = await database.collection('bookings').findOne({
+        _id: new ObjectId(bookingId),
+      });
 
-        if (latestBooking?.paymentStatus !== 'paid') {
-          res.status(409).json({
-            success: false,
-            message: 'Payment status changed. Please refresh.',
-          });
-          return;
-        }
+      if (latestBooking) {
+        await saveTransaction(latestBooking, paymentIntent, 'paid');
       }
 
       res.status(200).json({
