@@ -92,6 +92,81 @@ router.get('/users', adminAccess, async (req: Request, res: Response) => {
   }
 });
 
+// GET: Single user details
+router.get('/users/:id', adminAccess, async (req: Request, res: Response) => {
+  try {
+    const idParam = req.params.id;
+    const userId = typeof idParam === 'string' ? idParam : idParam?.[0];
+
+    if (!userId) {
+      res.status(400).json({
+        success: false,
+        message: 'User ID is required',
+      });
+      return;
+    }
+
+    const usersCollection = adminDatabase.collection('user');
+
+    let user = null;
+
+    if (ObjectId.isValid(userId)) {
+      user = await usersCollection.findOne(
+        { _id: ObjectId.createFromHexString(userId) },
+        {
+          projection: {
+            name: 1,
+            email: 1,
+            image: 1,
+            role: 1,
+            isActive: 1,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        },
+      );
+    }
+
+    if (!user) {
+      user = await usersCollection.findOne(
+        { id: userId },
+        {
+          projection: {
+            name: 1,
+            email: 1,
+            image: 1,
+            role: 1,
+            isActive: 1,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        },
+      );
+    }
+
+    if (!user) {
+      res.status(404).json({
+        success: false,
+        message: 'User not found',
+      });
+      return;
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'User details fetched successfully',
+      data: user,
+    });
+  } catch (error) {
+    console.error('Admin user details error:', error);
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch user details',
+    });
+  }
+});
+
 // PATCH: Change a user's role
 router.patch(
   '/users/:id/role',
