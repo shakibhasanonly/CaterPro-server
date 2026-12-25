@@ -359,4 +359,204 @@ router.patch(
   },
 );
 
+// GET: All payment transactions with filters and pagination
+router.get(
+  '/transactions',
+  adminAccess,
+  async (req: Request, res: Response) => {
+    try {
+      const search =
+        typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+      const status =
+        typeof req.query.status === 'string' ? req.query.status : '';
+
+      const page = Math.max(1, Number(req.query.page) || 1);
+      const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
+
+      const filter: Record<string, unknown> = {};
+
+      if (status) {
+        if (!['pending', 'paid', 'failed', 'refunded'].includes(status)) {
+          res.status(400).json({
+            success: false,
+            message: 'Invalid transaction status',
+          });
+          return;
+        }
+
+        filter.status = status;
+      }
+
+      if (search) {
+        const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+        filter.$or = [
+          { customerName: { $regex: safeSearch, $options: 'i' } },
+          { customerEmail: { $regex: safeSearch, $options: 'i' } },
+          { packageName: { $regex: safeSearch, $options: 'i' } },
+          { paymentIntentId: { $regex: safeSearch, $options: 'i' } },
+          { transactionId: { $regex: safeSearch, $options: 'i' } },
+        ];
+      }
+
+      const transactionsCollection = adminDatabase.collection('transactions');
+
+      // Sync previously paid bookings into the transactions collection.
+      // This is idempotent and does not overwrite existing transactions.
+      const paidBookings = await adminDatabase
+        .collection('bookings')
+        .find({
+          paymentStatus: 'paid',
+          paymentIntentId: {
+            $type: 'string',
+            $ne: '',
+          },
+        })
+        .toArray();
+
+      for (const booking of paidBookings) {
+        const paymentIntentId = String(booking.paymentIntentId);
+        const now = new Date();
+
+        await transactionsCollection.updateOne(
+          { paymentIntentId },
+          {
+            $setOnInsert: {
+              bookingId: String(booking._id),
+              paymentIntentId,
+              transactionId: String(booking.transactionId || paymentIntentId),
+              customerId: String(booking.customerId ?? ''),
+              customerName: String(booking.customerName ?? ''),
+              customerEmail: String(booking.customerEmail ?? ''),
+              managerId: String(booking.managerId ?? ''),
+              packageName: String(booking.packageName ?? ''),
+              amount: Number(booking.totalAmount ?? 0),
+              currency: 'bdt',
+              method: 'stripe',
+              status: 'paid',
+              paidAt: booking.paidAt ?? booking.updatedAt ?? now,
+              createdAt: booking.createdAt ?? now,
+              updatedAt: booking.updatedAt ?? now,
+            },
+          },
+          { upsert: true },
+        );
+      }
+
+      const totalTransactions =
+        await transactionsCollection.countDocuments(filter);
+
+      const transactions = await transactionsCollection
+        .aggregate([
+          { $match: filter },
+          { $sort: { createdAt: -1 } },
+          { $skip: (page - 1) * limit },
+          { $limit: limit },
+          {
+            $lookup: {
+              from: 'user',
+              let: { managerId: '$managerId' },
+              pipeline: [
+                {
+                  $match: {
+                    $expr: {
+                      $or: [
+                        { $eq: [{ $toString: '$_id' }, '$$managerId'] },
+                        { $eq: ['$id', '$$managerId'] },
+                      ],
+                    },
+                  },
+                },
+                { $project: { name: 1, email: 1 } },
+                { $limit: 1 },
+              ],
+              as: 'manager',
+            },
+          },
+          {
+            $addFields: {
+              manager: { $arrayElemAt: ['$manager', 0] },
+            },
+          },
+        ])
+        .toArray();
+
+      const summary = await transactionsCollection
+        .aggregate([
+          {
+            $group: {
+              _id: '$status',
+              count: { $sum: 1 },
+              amount: { $sum: '$amount' },
+            },
+          },
+        ])
+        .toArray();
+
+      const totals = {
+        totalTransactions: 0,
+        totalRevenue: 0,
+        pendingAmount: 0,
+        failedAmount: 0,
+        refundedAmount: 0,
+        paidTransactions: 0,
+        pendingTransactions: 0,
+        failedTransactions: 0,
+        refundedTransactions: 0,
+      };
+
+      for (const item of summary) {
+        totals.totalTransactions += item.count;
+
+        if (item._id === 'paid') {
+          totals.totalRevenue += item.amount;
+          totals.paidTransactions = item.count;
+        } else if (item._id === 'pending') {
+          totals.pendingAmount = item.amount;
+          totals.pendingTransactions = item.count;
+        } else if (item._id === 'failed') {
+          totals.failedAmount = item.amount;
+          totals.failedTransactions = item.count;
+        } else if (item._id === 'refunded') {
+          totals.refundedAmount = item.amount;
+          totals.refundedTransactions = item.count;
+        }
+      }
+
+      // Completed bookings that have not started payment yet
+      const awaitingPayment = await adminDatabase
+        .collection('bookings')
+        .find({
+          bookingStatus: 'confirmed',
+          eventStatus: 'completed',
+          paymentStatus: { $in: ['unpaid', 'failed'] },
+        })
+        .sort({ updatedAt: -1 })
+        .toArray();
+
+      res.status(200).json({
+        success: true,
+        message: 'Transactions fetched successfully',
+        data: transactions,
+        summary: totals,
+        awaitingPayment,
+        pagination: {
+          totalTransactions,
+          currentPage: page,
+          totalPages: Math.ceil(totalTransactions / limit),
+          limit,
+        },
+      });
+    } catch (error) {
+      console.error('Admin transactions fetch error:', error);
+
+      res.status(500).json({
+        success: false,
+        message: 'Failed to fetch transactions',
+      });
+    }
+  },
+);
+
 export default router;
