@@ -10,6 +10,10 @@ import packageRoutes, { setPackageDatabase } from './routes/packageRoutes.js';
 
 import managerRoutes, { setManagerDatabase } from './routes/managerRoutes.js';
 
+import managerProfileRoutes, {
+  setManagerProfileDatabase,
+} from './routes/managerProfileRoutes.js';
+
 import bookingRoutes, { setBookingDatabase } from './routes/bookingRoutes.js';
 
 import adminRoutes, { setAdminDatabase } from './routes/adminRoutes.js';
@@ -57,6 +61,7 @@ async function startServer() {
     // Initialize databases
     setPackageDatabase(database);
     setManagerDatabase(database);
+    setManagerProfileDatabase(database);
     setBookingDatabase(database);
     setAdminDatabase(database);
     setPaymentDatabase(database);
@@ -97,6 +102,7 @@ async function startServer() {
     // API Routes
     app.use('/api/packages', packageRoutes);
     app.use('/api/manager/packages', managerRoutes);
+    app.use('/api/manager/profile', managerProfileRoutes);
     app.use('/api/bookings', bookingRoutes);
     app.use('/api/admin', adminRoutes);
     app.use('/api/admin/categories', categoryRoutes);
@@ -116,6 +122,9 @@ async function startServer() {
       console.log(`Package API: http://localhost:${PORT}/api/packages`);
       console.log(
         `Manager Package API: http://localhost:${PORT}/api/manager/packages`,
+      );
+      console.log(
+        `Manager Profile API: http://localhost:${PORT}/api/manager/profile`,
       );
       console.log(`Booking API: http://localhost:${PORT}/api/bookings`);
       console.log(`Admin API: http://localhost:${PORT}/api/admin/users`);
