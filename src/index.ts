@@ -35,6 +35,8 @@ import publicCategoryRoutes, {
   setPublicCategoryDatabase,
 } from './routes/publicCategoryRoutes.js';
 
+import aiRoutes, { setAIDatabase } from './routes/aiRoutes.js';
+
 import { verifyToken, authorizeRoles } from './middleware/authMiddleware.js';
 
 dotenv.config();
@@ -63,10 +65,10 @@ async function startServer() {
       stripeWebhookHandler,
     );
 
-    // Body parser for normal JSON APIs
-    app.use(express.json());
+    // JSON body parser
+    app.use(express.json({ limit: '1mb' }));
 
-    // Initialize databases
+    // Initialize database connections
     setPackageDatabase(database);
     setManagerDatabase(database);
     setManagerProfileDatabase(database);
@@ -76,6 +78,7 @@ async function startServer() {
     setPaymentDatabase(database);
     setCategoryDatabase(database);
     setPublicCategoryDatabase(database);
+    setAIDatabase(database);
 
     // Health Check
     app.get('/', (_req, res) => {
@@ -109,19 +112,29 @@ async function startServer() {
       },
     );
 
-    // API Routes
+    // Public Package API
     app.use('/api/packages', packageRoutes);
+
+    // Manager APIs
     app.use('/api/manager/packages', managerRoutes);
     app.use('/api/manager/profile', managerProfileRoutes);
+
+    // Customer APIs
     app.use('/api/customer/profile', customerProfileRoutes);
     app.use('/api/bookings', bookingRoutes);
+
+    // Admin APIs
     app.use('/api/admin', adminRoutes);
     app.use('/api/admin/categories', categoryRoutes);
 
-    // Public categories - no login required
+    // Public Categories API
     app.use('/api/categories', publicCategoryRoutes);
 
+    // Payment API
     app.use('/api/payments', paymentRoutes);
+
+    // CaterPro AI Assistant API
+    app.use('/api/ai', aiRoutes);
 
     // 404 Handler
     app.use((_req, res) => {
@@ -155,6 +168,9 @@ async function startServer() {
       console.log(`Payment API: http://localhost:${PORT}/api/payments`);
       console.log(
         `Stripe Webhook: http://localhost:${PORT}/api/payments/webhook`,
+      );
+      console.log(
+        `AI Assistant API: http://localhost:${PORT}/api/ai/assistant`,
       );
       console.log(`Protected API: http://localhost:${PORT}/api/protected`);
     });
