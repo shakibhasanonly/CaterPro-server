@@ -245,6 +245,60 @@ bookingRoutes.get('/:id', verifyToken, async (req: Request, res: Response) => {
   }
 });
 
+// CUSTOMER CANCEL PENDING BOOKING
+bookingRoutes.patch(
+  '/:id/cancel',
+  ...customerAccess,
+  async (req: Request, res: Response) => {
+    try {
+      const idParam = req.params.id;
+      const id = typeof idParam === 'string' ? idParam : idParam?.[0];
+
+      if (!id || !ObjectId.isValid(id)) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid booking ID',
+        });
+        return;
+      }
+
+      const result = await database.collection('bookings').updateOne(
+        {
+          _id: new ObjectId(id),
+          customerId: req.authUser!.id,
+          bookingStatus: 'pending',
+        },
+        {
+          $set: {
+            bookingStatus: 'cancelled',
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      if (result.matchedCount === 0) {
+        res.status(404).json({
+          success: false,
+          message: 'Pending booking not found or cannot be cancelled',
+        });
+        return;
+      }
+
+      res.status(200).json({
+        success: true,
+        message: 'Booking cancelled successfully',
+      });
+    } catch (error) {
+      console.error('Cancel booking error:', error);
+
+      res.status(500).json({
+        success: false,
+        message: 'Failed to cancel booking',
+      });
+    }
+  },
+);
+
 // MANAGER ACCEPT / REJECT BOOKING
 bookingRoutes.patch(
   '/:id/status',
