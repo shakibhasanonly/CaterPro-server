@@ -14,6 +14,10 @@ import managerProfileRoutes, {
   setManagerProfileDatabase,
 } from './routes/managerProfileRoutes.js';
 
+import customerProfileRoutes, {
+  setCustomerProfileDatabase,
+} from './routes/customerProfileRoutes.js';
+
 import bookingRoutes, { setBookingDatabase } from './routes/bookingRoutes.js';
 
 import adminRoutes, { setAdminDatabase } from './routes/adminRoutes.js';
@@ -26,6 +30,10 @@ import paymentRoutes, {
 import categoryRoutes, {
   setCategoryDatabase,
 } from './routes/categoryRoutes.js';
+
+import publicCategoryRoutes, {
+  setPublicCategoryDatabase,
+} from './routes/publicCategoryRoutes.js';
 
 import { verifyToken, authorizeRoles } from './middleware/authMiddleware.js';
 
@@ -62,10 +70,12 @@ async function startServer() {
     setPackageDatabase(database);
     setManagerDatabase(database);
     setManagerProfileDatabase(database);
+    setCustomerProfileDatabase(database);
     setBookingDatabase(database);
     setAdminDatabase(database);
     setPaymentDatabase(database);
     setCategoryDatabase(database);
+    setPublicCategoryDatabase(database);
 
     // Health Check
     app.get('/', (_req, res) => {
@@ -103,9 +113,14 @@ async function startServer() {
     app.use('/api/packages', packageRoutes);
     app.use('/api/manager/packages', managerRoutes);
     app.use('/api/manager/profile', managerProfileRoutes);
+    app.use('/api/customer/profile', customerProfileRoutes);
     app.use('/api/bookings', bookingRoutes);
     app.use('/api/admin', adminRoutes);
     app.use('/api/admin/categories', categoryRoutes);
+
+    // Public categories - no login required
+    app.use('/api/categories', publicCategoryRoutes);
+
     app.use('/api/payments', paymentRoutes);
 
     // 404 Handler
@@ -126,10 +141,16 @@ async function startServer() {
       console.log(
         `Manager Profile API: http://localhost:${PORT}/api/manager/profile`,
       );
+      console.log(
+        `Customer Profile API: http://localhost:${PORT}/api/customer/profile`,
+      );
       console.log(`Booking API: http://localhost:${PORT}/api/bookings`);
       console.log(`Admin API: http://localhost:${PORT}/api/admin/users`);
       console.log(
         `Admin Category API: http://localhost:${PORT}/api/admin/categories`,
+      );
+      console.log(
+        `Public Category API: http://localhost:${PORT}/api/categories`,
       );
       console.log(`Payment API: http://localhost:${PORT}/api/payments`);
       console.log(
