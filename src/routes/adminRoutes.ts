@@ -14,6 +14,236 @@ export function setAdminDatabase(db: Db) {
 // Only Admin can access these routes
 const adminAccess = [verifyToken, authorizeRoles('admin')];
 
+// GET: Admin Dashboard Analytics
+router.get('/analytics', adminAccess, async (_req: Request, res: Response) => {
+  try {
+    const usersCollection = adminDatabase.collection('user');
+    const packagesCollection = adminDatabase.collection('packages');
+    const bookingsCollection = adminDatabase.collection('bookings');
+    const transactionsCollection = adminDatabase.collection('transactions');
+
+    // Sync historical paid bookings into transactions.
+    // paymentIntentId prevents duplicate transactions.
+    const paidBookings = await bookingsCollection
+      .find({
+        paymentStatus: 'paid',
+        paymentIntentId: {
+          $type: 'string',
+          $ne: '',
+        },
+      })
+      .toArray();
+
+    for (const booking of paidBookings) {
+      const paymentIntentId = String(booking.paymentIntentId);
+      const now = new Date();
+
+      await transactionsCollection.updateOne(
+        { paymentIntentId },
+        {
+          $setOnInsert: {
+            bookingId: String(booking._id),
+            paymentIntentId,
+            transactionId: String(booking.transactionId || paymentIntentId),
+            customerId: String(booking.customerId ?? ''),
+            customerName: String(booking.customerName ?? ''),
+            customerEmail: String(booking.customerEmail ?? ''),
+            managerId: String(booking.managerId ?? ''),
+            packageName: String(booking.packageName ?? ''),
+            amount: Number(booking.totalAmount ?? 0),
+            currency: 'bdt',
+            method: 'stripe',
+            status: 'paid',
+            paidAt: booking.paidAt ?? booking.updatedAt ?? now,
+            createdAt: booking.createdAt ?? now,
+            updatedAt: booking.updatedAt ?? now,
+          },
+        },
+        { upsert: true },
+      );
+    }
+
+    const now = new Date();
+    const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+
+    const [
+      totalCustomers,
+      totalManagers,
+      totalPackages,
+      totalBookings,
+      totalCompletedEvents,
+      revenueResult,
+      monthlyRevenue,
+      bookingStatusDistribution,
+      popularPackages,
+      managerBookingStats,
+      awaitingPayment,
+    ] = await Promise.all([
+      usersCollection.countDocuments({ role: 'customer' }),
+
+      usersCollection.countDocuments({ role: 'manager' }),
+
+      packagesCollection.countDocuments({}),
+
+      bookingsCollection.countDocuments({}),
+
+      bookingsCollection.countDocuments({
+        eventStatus: 'completed',
+      }),
+
+      transactionsCollection
+        .aggregate([
+          { $match: { status: 'paid' } },
+          {
+            $group: {
+              _id: null,
+              totalRevenue: { $sum: '$amount' },
+              totalPaidTransactions: { $sum: 1 },
+            },
+          },
+        ])
+        .toArray(),
+
+      transactionsCollection
+        .aggregate([
+          {
+            $match: {
+              status: 'paid',
+              paidAt: {
+                $gte: sixMonthsAgo,
+                $lte: now,
+              },
+            },
+          },
+          {
+            $group: {
+              _id: {
+                year: { $year: '$paidAt' },
+                month: { $month: '$paidAt' },
+              },
+              revenue: { $sum: '$amount' },
+              transactions: { $sum: 1 },
+            },
+          },
+          { $sort: { '_id.year': 1, '_id.month': 1 } },
+        ])
+        .toArray(),
+
+      bookingsCollection
+        .aggregate([
+          {
+            $group: {
+              _id: '$bookingStatus',
+              count: { $sum: 1 },
+            },
+          },
+          { $sort: { count: -1 } },
+        ])
+        .toArray(),
+
+      bookingsCollection
+        .aggregate([
+          {
+            $group: {
+              _id: '$packageId',
+              packageName: { $first: '$packageName' },
+              totalBookings: { $sum: 1 },
+              totalGuests: { $sum: '$guestCount' },
+            },
+          },
+          { $sort: { totalBookings: -1 } },
+          { $limit: 5 },
+        ])
+        .toArray(),
+
+      bookingsCollection
+        .aggregate([
+          {
+            $group: {
+              _id: '$managerId',
+              totalBookings: { $sum: 1 },
+              completedEvents: {
+                $sum: {
+                  $cond: [{ $eq: ['$eventStatus', 'completed'] }, 1, 0],
+                },
+              },
+            },
+          },
+          {
+            $lookup: {
+              from: 'user',
+              let: { managerId: '$_id' },
+              pipeline: [
+                {
+                  $match: {
+                    $expr: {
+                      $or: [
+                        {
+                          $eq: [{ $toString: '$_id' }, '$$managerId'],
+                        },
+                        { $eq: ['$id', '$$managerId'] },
+                      ],
+                    },
+                  },
+                },
+                { $project: { name: 1, email: 1 } },
+                { $limit: 1 },
+              ],
+              as: 'manager',
+            },
+          },
+          {
+            $addFields: {
+              manager: { $arrayElemAt: ['$manager', 0] },
+            },
+          },
+          { $sort: { totalBookings: -1 } },
+          { $limit: 10 },
+        ])
+        .toArray(),
+
+      bookingsCollection.countDocuments({
+        bookingStatus: 'confirmed',
+        eventStatus: 'completed',
+        paymentStatus: { $in: ['unpaid', 'failed'] },
+      }),
+    ]);
+
+    const revenue = revenueResult[0] ?? {
+      totalRevenue: 0,
+      totalPaidTransactions: 0,
+    };
+
+    res.status(200).json({
+      success: true,
+      message: 'Admin analytics fetched successfully',
+      data: {
+        summary: {
+          totalCustomers,
+          totalManagers,
+          totalPackages,
+          totalBookings,
+          totalCompletedEvents,
+          totalRevenue: revenue.totalRevenue,
+          totalPaidTransactions: revenue.totalPaidTransactions,
+          awaitingPayment,
+        },
+        monthlyRevenue,
+        bookingStatusDistribution,
+        popularPackages,
+        managerBookingStats,
+      },
+    });
+  } catch (error) {
+    console.error('Admin analytics fetch error:', error);
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch admin analytics',
+    });
+  }
+});
+
 // GET: All users with search, role filter and pagination
 router.get('/users', adminAccess, async (req: Request, res: Response) => {
   try {
@@ -23,7 +253,6 @@ router.get('/users', adminAccess, async (req: Request, res: Response) => {
     const role = typeof req.query.role === 'string' ? req.query.role : '';
 
     const page = Math.max(1, Number(req.query.page) || 1);
-
     const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
 
     const filter: Record<string, unknown> = {};
@@ -194,7 +423,6 @@ router.patch(
         return;
       }
 
-      // Prevent an Admin from changing their own role
       if (userId === req.authUser?.id) {
         res.status(400).json({
           success: false,
@@ -227,7 +455,6 @@ router.patch(
         return;
       }
 
-      // Do not allow the last Admin to be demoted
       if (targetUser.role === 'admin' && role !== 'admin') {
         const adminCount = await usersCollection.countDocuments({
           role: 'admin',
@@ -403,7 +630,6 @@ router.get(
       const transactionsCollection = adminDatabase.collection('transactions');
 
       // Sync previously paid bookings into the transactions collection.
-      // This is idempotent and does not overwrite existing transactions.
       const paidBookings = await adminDatabase
         .collection('bookings')
         .find({
