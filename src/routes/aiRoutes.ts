@@ -139,7 +139,27 @@ ${JSON.stringify(
     category: pkg.category,
     pricePerPerson: pkg.pricePerPerson,
     minGuests: pkg.minGuests,
-    menuItems: pkg.menuItems,
+    menuItems: (pkg.menuItems || []).map(item => {
+      if (typeof item === 'string') {
+        return item;
+      }
+
+      if (item && typeof item === 'object') {
+        const menuItem = item as {
+          name?: string;
+          description?: string;
+          category?: string;
+        };
+
+        return {
+          name: menuItem.name || '',
+          description: menuItem.description || '',
+          category: menuItem.category || '',
+        };
+      }
+
+      return '';
+    }),
   })),
 )}
 

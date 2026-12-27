@@ -15,10 +15,49 @@ const managerAccess = [verifyToken, authorizeRoles('manager', 'admin')];
 const validText = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
+// Validate both legacy string items and structured menu items.
 const validateMenuItems = (value: unknown): boolean =>
   Array.isArray(value) &&
   value.length > 0 &&
-  value.every(item => typeof item === 'string' && item.trim().length > 0);
+  value.every(item => {
+    // Backward compatibility with existing string menu items.
+    if (typeof item === 'string') {
+      return item.trim().length > 0;
+    }
+
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return false;
+    }
+
+    const menuItem = item as Record<string, unknown>;
+
+    return (
+      validText(menuItem.name) &&
+      validText(menuItem.description) &&
+      validText(menuItem.category) &&
+      (menuItem.image === undefined || typeof menuItem.image === 'string')
+    );
+  });
+
+// Normalize menu items before saving.
+const normalizeMenuItems = (items: unknown[]) =>
+  items.map(item => {
+    // Keep old string menu items working.
+    if (typeof item === 'string') {
+      return item.trim();
+    }
+
+    const menuItem = item as Record<string, unknown>;
+
+    return {
+      name: (menuItem.name as string).trim(),
+      description: (menuItem.description as string).trim(),
+      category: (menuItem.category as string).trim(),
+      ...(typeof menuItem.image === 'string' && menuItem.image.trim()
+        ? { image: menuItem.image.trim() }
+        : {}),
+    };
+  });
 
 // CREATE PACKAGE
 managerRoutes.post(
@@ -64,7 +103,7 @@ managerRoutes.post(
         image: image.trim(),
         pricePerPerson,
         minGuests,
-        menuItems: menuItems.map((item: string) => item.trim()),
+        menuItems: normalizeMenuItems(menuItems),
         additionalInfo: additionalInfo?.trim() || '',
         managerId: req.authUser!.id,
         isActive: true,
@@ -131,7 +170,10 @@ managerRoutes.patch(
       const id = typeof idParam === 'string' ? idParam : idParam?.[0];
 
       if (!id || !ObjectId.isValid(id)) {
-        res.status(400).json({ success: false, message: 'Invalid package ID' });
+        res.status(400).json({
+          success: false,
+          message: 'Invalid package ID',
+        });
         return;
       }
 
@@ -164,30 +206,34 @@ managerRoutes.patch(
       }
 
       if ('name' in updateData && !validText(updateData.name)) {
-        res
-          .status(400)
-          .json({ success: false, message: 'Invalid package name' });
+        res.status(400).json({
+          success: false,
+          message: 'Invalid package name',
+        });
         return;
       }
 
       if ('description' in updateData && !validText(updateData.description)) {
-        res
-          .status(400)
-          .json({ success: false, message: 'Invalid package description' });
+        res.status(400).json({
+          success: false,
+          message: 'Invalid package description',
+        });
         return;
       }
 
       if ('category' in updateData && !validText(updateData.category)) {
-        res
-          .status(400)
-          .json({ success: false, message: 'Invalid package category' });
+        res.status(400).json({
+          success: false,
+          message: 'Invalid package category',
+        });
         return;
       }
 
       if ('image' in updateData && !validText(updateData.image)) {
-        res
-          .status(400)
-          .json({ success: false, message: 'Invalid package image' });
+        res.status(400).json({
+          success: false,
+          message: 'Invalid package image',
+        });
         return;
       }
 
@@ -197,9 +243,10 @@ managerRoutes.patch(
           !Number.isFinite(updateData.pricePerPerson) ||
           updateData.pricePerPerson <= 0)
       ) {
-        res
-          .status(400)
-          .json({ success: false, message: 'Invalid package price' });
+        res.status(400).json({
+          success: false,
+          message: 'Invalid package price',
+        });
         return;
       }
 
@@ -221,7 +268,7 @@ managerRoutes.patch(
       ) {
         res.status(400).json({
           success: false,
-          message: 'Menu items must be a non-empty list of valid text',
+          message: 'Menu items must contain valid menu information',
         });
         return;
       }
@@ -241,9 +288,10 @@ managerRoutes.patch(
         'isActive' in updateData &&
         typeof updateData.isActive !== 'boolean'
       ) {
-        res
-          .status(400)
-          .json({ success: false, message: 'Invalid package status' });
+        res.status(400).json({
+          success: false,
+          message: 'Invalid package status',
+        });
         return;
       }
 
@@ -260,14 +308,14 @@ managerRoutes.patch(
       }
 
       if (Array.isArray(updateData.menuItems)) {
-        updateData.menuItems = (updateData.menuItems as string[]).map(item =>
-          item.trim(),
-        );
+        updateData.menuItems = normalizeMenuItems(updateData.menuItems);
       }
 
       updateData.updatedAt = new Date();
 
-      const filter: Record<string, unknown> = { _id: new ObjectId(id) };
+      const filter: Record<string, unknown> = {
+        _id: new ObjectId(id),
+      };
 
       if (req.authUser!.role !== 'admin') {
         filter.managerId = req.authUser!.id;
@@ -309,7 +357,10 @@ managerRoutes.patch(
       const id = typeof idParam === 'string' ? idParam : idParam?.[0];
 
       if (!id || !ObjectId.isValid(id)) {
-        res.status(400).json({ success: false, message: 'Invalid package ID' });
+        res.status(400).json({
+          success: false,
+          message: 'Invalid package ID',
+        });
         return;
       }
 
@@ -323,8 +374,13 @@ managerRoutes.patch(
       }
 
       const result = await database.collection('packages').updateOne(filter, {
-        $set: { isActive: true, updatedAt: new Date() },
-        $unset: { archivedAt: '' },
+        $set: {
+          isActive: true,
+          updatedAt: new Date(),
+        },
+        $unset: {
+          archivedAt: '',
+        },
       });
 
       if (result.matchedCount === 0) {
@@ -359,7 +415,10 @@ managerRoutes.delete(
       const id = typeof idParam === 'string' ? idParam : idParam?.[0];
 
       if (!id || !ObjectId.isValid(id)) {
-        res.status(400).json({ success: false, message: 'Invalid package ID' });
+        res.status(400).json({
+          success: false,
+          message: 'Invalid package ID',
+        });
         return;
       }
 
@@ -413,7 +472,10 @@ managerRoutes.delete(
       const id = typeof idParam === 'string' ? idParam : idParam?.[0];
 
       if (!id || !ObjectId.isValid(id)) {
-        res.status(400).json({ success: false, message: 'Invalid package ID' });
+        res.status(400).json({
+          success: false,
+          message: 'Invalid package ID',
+        });
         return;
       }
 
