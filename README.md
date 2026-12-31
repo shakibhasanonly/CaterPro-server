@@ -1,5 +1,10 @@
 # CaterPro Server – Backend API
 
+## Live API
+
+https://cater-pro-server-chi.vercel.app
+
+
 CaterPro Server is the backend API for the CaterPro Catering Service Management
 Platform. It manages authentication, users, catering packages, bookings, event
 progress, payments, transactions, analytics, and AI assistant requests.
